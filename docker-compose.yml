@@ -1,0 +1,56 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: rabbitmq
+    hostname: rabbitmq
+    ports:
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  eventos-service:
+    image: ${DOCKERHUB_USERNAME}/eventos-service:latest
+    container_name: eventos-service
+    env_file: .env
+    environment:
+      SERVER_PORT: 8081
+    restart: unless-stopped
+
+  compras-service:
+    image: ${DOCKERHUB_USERNAME}/compras-service:latest
+    container_name: compras-service
+    env_file: .env
+    environment:
+      SERVER_PORT: 8082
+      RABBITMQ_HOST: rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  bff-ventas:
+    image: ${DOCKERHUB_USERNAME}/bff-ventas:latest
+    container_name: bff-ventas
+    env_file: .env
+    environment:
+      SERVER_PORT: 8080
+      EVENTOS_URL: http://eventos-service:8081
+      COMPRAS_URL: http://compras-service:8082
+    ports:
+      - "8080:8080"
+    depends_on:
+      - eventos-service
+      - compras-service
+    restart: unless-stopped
+
+volumes:
+  rabbitmq-data:
