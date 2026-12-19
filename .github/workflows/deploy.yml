@@ -1,0 +1,55 @@
+name: CI-CD Ventas de Entradas
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # CI: compila los 3 microservicios y publica sus imagenes
+  construir:
+    runs-on: ubuntu-latest
+    env:
+      USUARIO: ${{ secrets.DOCKERHUB_USERNAME }}
+    steps:
+      - name: 1. Bajar el codigo
+        uses: actions/checkout@v4
+
+      - name: 2. Entrar a Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 3. Construir y subir las 3 imagenes
+        run: |
+          for s in eventos-service compras-service bff-ventas; do
+            docker build -t "$USUARIO/$s:latest" "./$s"
+            docker push "$USUARIO/$s:latest"
+          done
+
+  # CD: actualiza los contenedores en la EC2, solo si lo anterior salio bien
+  desplegar:
+    needs: construir
+    runs-on: ubuntu-latest
+    env:
+      SERVIDOR: ${{ secrets.USER_SERVER }}@${{ secrets.EC2_HOST }}
+    steps:
+      - name: 1. Bajar el codigo
+        uses: actions/checkout@v4
+
+      - name: 2. Preparar la llave SSH
+        env:
+          LLAVE: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$LLAVE" > ~/.ssh/ec2.pem
+          chmod 600 ~/.ssh/ec2.pem
+
+      - name: 3. Copiar docker-compose.yml a la EC2
+        run: scp -i ~/.ssh/ec2.pem -o StrictHostKeyChecking=accept-new docker-compose.yml "$SERVIDOR:ventas/docker-compose.yml"
+
+      - name: 4. Desplegar en la EC2
+        run: |
+          ssh -i ~/.ssh/ec2.pem -o StrictHostKeyChecking=accept-new "$SERVIDOR" \
+            "cd ventas && docker compose pull && docker compose up -d && docker image prune -f && docker compose ps"
